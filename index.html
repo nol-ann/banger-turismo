@@ -1,3 +1,5 @@
+index.html
+
 <!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -112,7 +114,10 @@
             <span class="font-display text-xs font-bold"><span class="text-white">BANGER</span> <span class="text-rose-500">Turismo</span></span>
             <span class="text-[10px] text-slate-400">TOUR <strong id="hudLap" class="text-white">1</strong></span>
           </div>
-          <div id="hudSectorName" class="text-[10px] text-amber-400 font-semibold mb-1.5">Ligne de départ / La Source</div>
+          <div class="flex items-center justify-between gap-1 mb-1.5">
+            <div id="hudSectorName" class="text-[10px] text-amber-400 font-semibold">Ligne de départ / La Source</div>
+            <span id="hudPitStatus" class="hidden px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[9px] font-display font-bold text-amber-300">PIT 80</span>
+          </div>
           <div class="flex justify-between items-baseline text-xs">
             <span class="text-slate-400 text-[10px]">ACTUEL</span>
             <span id="hudTime" class="font-display text-rose-400 font-bold">00:00.00</span>
@@ -210,7 +215,17 @@
       roadHalfWidth: 11,
       curbWidth: 1.2,
       runoffWidth: 9.0,
-      maxSteerAngle: 0.48
+      maxSteerAngle: 0.48,
+      pitLane: {
+        startIndex: 538,
+        endIndex: 28,
+        lateralOffset: 17.5,
+        halfWidth: 4.2,
+        speedLimitKmh: 80,
+        stopDurationSec: 3.5,
+        stopCenterRatio: 0.52,
+        stopHalfWindow: 0.08
+      }
     };
 
     const state = {
@@ -243,7 +258,16 @@
       suspVel: 0,
       camPos: new THREE.Vector3(),
       camLook: new THREE.Vector3(),
-      camInitialized: false
+      camInitialized: false,
+      pit: {
+        inPit: false,
+        progress: 0,
+        stopTimer: 0,
+        cooldown: 0,
+        completedStops: 0,
+        statusText: '',
+        boxWorldPos: null
+      }
     };
 
     const inputs = { gas: 0, brake: 0, left: 0, right: 0, handbrake: 0 };
@@ -252,6 +276,7 @@
     let scene, camera, renderer, dirLight, hemiLight;
     let carGroup, wheelGroups = [], frontWheelPivots = [];
     let trackCurve, trackSamples = [];
+    let pitLaneSamples = [], pitWallSegments = [], grandstandColliders = [];
     let audioCtx = null, engineOsc = null, engineGain = null;
     let minimapBounds = { minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
 
@@ -696,6 +721,185 @@
         tree.position.set(tx, s.p.y - 5.5, tz);
         scene.add(tree);
       }
+
+      buildGrandstands();
+      buildPitLane();
+    }
+
+    function buildGrandstands() {
+      grandstandColliders = [];
+      const seatColors = [0xe11d48, 0x2563eb, 0xf8fafc, 0xf59e0b, 0x0f172a];
+      const railMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.6, roughness: 0.35 });
+      const concreteMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
+
+      const specs = [
+        { idx: 545, side: -1, length: 68, rows: 6, depth: 8.5, offset: CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth + 8.5 },
+        { idx: 165, side:  1, length: 56, rows: 5, depth: 7.5, offset: CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth + 7.5 },
+        { idx: 275, side: -1, length: 50, rows: 5, depth: 7.0, offset: CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth + 7.5 },
+        { idx: 430, side:  1, length: 46, rows: 4, depth: 6.5, offset: CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth + 7.5 }
+      ];
+
+      specs.forEach((sp, sIdx) => {
+        const sample = trackSamples[sp.idx % trackSamples.length];
+        const standGroup = new THREE.Group();
+        const yaw = Math.atan2(sample.tangent.x, sample.tangent.z);
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(sp.depth, 2.2, sp.length), concreteMat);
+        base.position.set(0, 1.1, 0);
+        base.castShadow = true;
+        base.receiveShadow = true;
+        standGroup.add(base);
+
+        const rowDepth = sp.depth / sp.rows;
+        for (let r = 0; r < sp.rows; r++) {
+          const mat = new THREE.MeshStandardMaterial({
+            color: seatColors[(sIdx + r) % seatColors.length],
+            roughness: 0.75
+          });
+          const stepH = 0.85;
+          const tier = new THREE.Mesh(new THREE.BoxGeometry(rowDepth * 0.96, (r + 1) * stepH + 1.2, sp.length * 0.98), mat);
+          const localX = -sp.side * ((r + 0.5) * rowDepth - sp.depth * 0.5);
+          tier.position.set(localX, 1.2 + (r + 1) * stepH * 0.5, 0);
+          tier.castShadow = true;
+          tier.receiveShadow = true;
+          standGroup.add(tier);
+        }
+
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.15, sp.length), railMat);
+        rail.position.set(-sp.side * (sp.depth * 0.5 + 0.35), 2.35, 0);
+        standGroup.add(rail);
+
+        const worldPos = sample.p.clone().addScaledVector(sample.right, sp.side * sp.offset);
+        standGroup.position.set(worldPos.x, sample.p.y - 0.1, worldPos.z);
+        standGroup.rotation.y = yaw;
+        scene.add(standGroup);
+
+        grandstandColliders.push({
+          x: worldPos.x,
+          z: worldPos.z,
+          radius: Math.max(sp.length * 0.52, sp.depth * 0.65)
+        });
+      });
+    }
+
+    function buildPitLane() {
+      pitLaneSamples = [];
+      pitWallSegments = [];
+
+      const n = trackSamples.length - 1;
+      const { startIndex, endIndex, lateralOffset, halfWidth, stopCenterRatio } = CONFIG.pitLane;
+      const count = ((endIndex - startIndex + n) % n) + 1;
+
+      const lanePositions = [], laneIndices = [], laneColors = [];
+      const wallPositions = [], wallIndices = [];
+      const boxGroup = new THREE.Group();
+
+      const boxMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.25 });
+      const stripeMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.5 });
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55 });
+
+      for (let i = 0; i < count; i++) {
+        const trackIdx = (startIndex + i) % n;
+        const s = trackSamples[trackIdx];
+        const u = i / Math.max(1, count - 1);
+
+        let blend = 1.0;
+        if (u < 0.18) {
+          const t = u / 0.18;
+          blend = t * t * (3 - 2 * t);
+        } else if (u > 0.82) {
+          const t = (1 - u) / 0.18;
+          blend = t * t * (3 - 2 * t);
+        }
+
+        const center = s.p.clone().addScaledVector(s.right, lateralOffset * blend);
+        center.y = s.p.y + 0.12;
+        pitLaneSamples.push({ p: center, tangent: s.tangent.clone(), right: s.right.clone(), u, trackIdx });
+
+        const leftPt = center.clone().addScaledVector(s.right, -halfWidth);
+        const rightPt = center.clone().addScaledVector(s.right, halfWidth);
+        lanePositions.push(leftPt.x, leftPt.y, leftPt.z, rightPt.x, rightPt.y, rightPt.z);
+
+        const isStripe = (i % 4 === 0) && u > 0.15 && u < 0.85;
+        const r = isStripe ? 0.95 : 0.18;
+        const g = isStripe ? 0.78 : 0.22;
+        const b = isStripe ? 0.15 : 0.28;
+        laneColors.push(r, g, b, r, g, b);
+
+        if (blend > 0.72) {
+          const sepPt = center.clone().addScaledVector(s.right, -halfWidth - 0.65);
+          wallPositions.push(sepPt.x, sepPt.y - 0.2, sepPt.z, sepPt.x, sepPt.y + 1.15, sepPt.z);
+          if (pitWallSegments.length === 0 || pitWallSegments[pitWallSegments.length - 1].endIdx !== i - 1) {
+            pitWallSegments.push({ startIdx: i, endIdx: i });
+          } else {
+            pitWallSegments[pitWallSegments.length - 1].endIdx = i;
+          }
+        }
+
+        if (i < count - 1) {
+          const idx = i * 2;
+          laneIndices.push(idx, idx + 1, idx + 2, idx + 1, idx + 3, idx + 2);
+        }
+
+        if (i > 6 && i < count - 6 && i % 7 === 0) {
+          const boxPos = center.clone().addScaledVector(s.right, halfWidth + 4.2);
+          const garage = new THREE.Mesh(new THREE.BoxGeometry(6.2, 4.4, 7.6), boxMat);
+          garage.position.set(boxPos.x, center.y + 2.2, boxPos.z);
+          garage.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
+          garage.castShadow = true;
+          garage.receiveShadow = true;
+          boxGroup.add(garage);
+
+          const accent = new THREE.Mesh(new THREE.BoxGeometry(6.35, 0.55, 7.7), stripeMat);
+          accent.position.set(boxPos.x, center.y + 4.2, boxPos.z);
+          accent.rotation.y = garage.rotation.y;
+          boxGroup.add(accent);
+        }
+      }
+
+      let wallVertOffset = 0;
+      pitWallSegments.forEach(seg => {
+        const len = seg.endIdx - seg.startIdx;
+        for (let k = 0; k < len; k++) {
+          const b = (wallVertOffset + k) * 2;
+          wallIndices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+        }
+        wallVertOffset += (len + 1);
+      });
+
+      const laneGeo = new THREE.BufferGeometry();
+      laneGeo.setAttribute('position', new THREE.Float32BufferAttribute(lanePositions, 3));
+      laneGeo.setAttribute('color', new THREE.Float32BufferAttribute(laneColors, 3));
+      laneGeo.setIndex(laneIndices);
+      laneGeo.computeVertexNormals();
+      const laneMesh = new THREE.Mesh(
+        laneGeo,
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide })
+      );
+      laneMesh.renderOrder = 4;
+      scene.add(laneMesh);
+
+      if (wallIndices.length > 0) {
+        const wallGeo = new THREE.BufferGeometry();
+        wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
+        wallGeo.setIndex(wallIndices);
+        wallGeo.computeVertexNormals();
+        scene.add(new THREE.Mesh(wallGeo, wallMat));
+      }
+
+      const stopSample = pitLaneSamples[Math.floor(pitLaneSamples.length * stopCenterRatio)];
+      if (stopSample) {
+        state.pit.boxWorldPos = stopSample.p.clone();
+        const padMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(halfWidth * 1.4, 0.12, 8.0),
+          new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.55 })
+        );
+        padMesh.position.set(stopSample.p.x, stopSample.p.y + 0.08, stopSample.p.z);
+        padMesh.rotation.y = Math.atan2(stopSample.tangent.x, stopSample.tangent.z);
+        boxGroup.add(padMesh);
+      }
+
+      scene.add(boxGroup);
     }
 
     // =========================================================================
@@ -1148,10 +1352,62 @@
       const interpY = THREE.MathUtils.lerp(closest.p.y, nextSample.p.y, frac);
       state.pos.y = interpY + 0.08;
 
+      // Détection entrée / sortie Pit Lane (sans altérer le comptage des tours)
+      if (state.pit.cooldown > 0) state.pit.cooldown -= dt;
+      let bestPitIdx = -1;
+      let bestPitDistSq = (CONFIG.pitLane.halfWidth + 2.8) ** 2;
+      for (let i = 0; i < pitLaneSamples.length; i++) {
+        const ps = pitLaneSamples[i];
+        const dx = state.pos.x - ps.p.x;
+        const dz = state.pos.z - ps.p.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestPitDistSq) {
+          bestPitDistSq = dSq;
+          bestPitIdx = i;
+        }
+      }
+
+      if (bestPitIdx !== -1) {
+        const ps = pitLaneSamples[bestPitIdx];
+        state.pit.inPit = true;
+        state.pit.progress = ps.u;
+        state.pos.y = ps.p.y + 0.08;
+
+        const limitMs = CONFIG.pitLane.speedLimitKmh / 3.6;
+        const spdNow = state.vel.length();
+        if (spdNow > limitMs) {
+          state.vel.multiplyScalar(limitMs / spdNow);
+        }
+
+        const { stopCenterRatio, stopHalfWindow, stopDurationSec } = CONFIG.pitLane;
+        const inBox = Math.abs(ps.u - stopCenterRatio) <= stopHalfWindow;
+        if (inBox && state.pit.cooldown <= 0 && spdNow < 9.5) {
+          state.pit.stopTimer += dt;
+          state.pit.statusText = `PIT STOP ${Math.max(0, (stopDurationSec - state.pit.stopTimer)).toFixed(1)}s`;
+          state.vel.multiplyScalar(Math.max(0, 1 - dt * 6));
+          if (state.pit.stopTimer >= stopDurationSec) {
+            state.pit.stopTimer = 0;
+            state.pit.completedStops++;
+            state.pit.cooldown = 12.0;
+            state.pit.statusText = 'PIT TERMINÉ';
+            playShiftPop();
+          }
+        } else {
+          state.pit.stopTimer = 0;
+          state.pit.statusText = `PIT ${CONFIG.pitLane.speedLimitKmh} KM/H`;
+        }
+      } else {
+        state.pit.inPit = false;
+        state.pit.stopTimer = 0;
+        if (state.pit.cooldown <= 8.5) state.pit.statusText = '';
+      }
+
       // Collision latérale contre les glissières Armco (empêche de traverser les barrières)
       const relPos = state.pos.clone().sub(closest.p);
       const latOffset = relPos.dot(closest.right);
-      const wallLimit = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth - 0.8;
+      const wallLimit = state.pit.inPit
+        ? CONFIG.pitLane.lateralOffset + CONFIG.pitLane.halfWidth + 1.2
+        : CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth - 0.8;
       if (Math.abs(latOffset) > wallLimit) {
         const sign = Math.sign(latOffset);
         state.pos.addScaledVector(closest.right, -(latOffset - sign * wallLimit));
@@ -1161,6 +1417,31 @@
           state.vel.multiplyScalar(0.84);
           state.yawRate *= 0.45;
           playShiftPop();
+        }
+      }
+
+      // Collision simple contre les gradins (hors piste)
+      const carRadius = 1.6;
+      for (let i = 0; i < grandstandColliders.length; i++) {
+        const g = grandstandColliders[i];
+        const dx = state.pos.x - g.x;
+        const dz = state.pos.z - g.z;
+        const minDist = g.radius + carRadius;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDist * minDist && distSq > 1e-5) {
+          const dist = Math.sqrt(distSq);
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const overlap = minDist - dist;
+          state.pos.x += nx * overlap;
+          state.pos.z += nz * overlap;
+          const vn = state.vel.x * nx + state.vel.z * nz;
+          if (vn < 0) {
+            state.vel.x -= nx * vn * 1.35;
+            state.vel.z -= nz * vn * 1.35;
+            state.vel.multiplyScalar(0.78);
+            playShiftPop();
+          }
         }
       }
       // Suspension ressort-amortisseur quasi-critiquement amortie sur le châssis (zéro rebond parasite)
@@ -1307,6 +1588,13 @@
       document.getElementById('hudSpeed').textContent = speedKmh;
       document.getElementById('hudGear').textContent = state.gear === 0 ? 'R' : state.gear;
       document.getElementById('hudSectorName').textContent = getSectorName(state.trackIndex);
+      const pitBadge = document.getElementById('hudPitStatus');
+      if (state.pit.inPit && state.pit.statusText) {
+        pitBadge.textContent = state.pit.statusText;
+        pitBadge.classList.remove('hidden');
+      } else {
+        pitBadge.classList.add('hidden');
+      }
       document.getElementById('hudRpmText').textContent = Math.round(state.rpm);
       document.getElementById('hudRpmBar').style.width = `${(state.rpm / CONFIG.redlineRpm) * 100}%`;
       document.getElementById('gLat').textContent = state.gLat.toFixed(2);
@@ -1347,6 +1635,20 @@
       }
       ctx.closePath();
       ctx.stroke();
+
+      if (pitLaneSamples.length > 1) {
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < pitLaneSamples.length; i++) {
+          const p = pitLaneSamples[i].p;
+          const x = toX(p.x);
+          const y = toY(p.z);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
 
       ctx.fillStyle = '#f43f5e';
       ctx.beginPath();
@@ -1448,3 +1750,5 @@
   </script>
 </body>
 </html>
+
+Affichage de index.html
