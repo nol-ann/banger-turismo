@@ -744,33 +744,49 @@
         scene.add(tree);
       }
 
-      buildGrandstands();
       buildPitLane();
+      buildGrandstands();
       buildSpectators();
     }
 
-    function isGrandstandClearanceValid(worldPos, sampleIdx, halfLength, halfDepth) {
+    function isGrandstandClearanceValid(worldPos, yaw, halfLength, halfDepth) {
       const n = trackSamples.length - 1;
-      const minTrackDist = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth + CONFIG.grandstand.clearanceMargin + halfDepth;
+      const minTrackDist = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth + 6.0;
       const minTrackDistSq = minTrackDist * minTrackDist;
+      const minPitDist = CONFIG.pitLane.halfWidth + 8.0;
+      const minPitDistSq = minPitDist * minPitDist;
 
-      for (let j = 0; j < n; j++) {
-        const diff = Math.abs(j - sampleIdx);
-        const wrapped = Math.min(diff, n - diff);
-        if (wrapped < 22) continue;
-        const tp = trackSamples[j].p;
-        const dx = worldPos.x - tp.x;
-        const dz = worldPos.z - tp.z;
-        if (dx * dx + dz * dz < minTrackDistSq) return false;
-      }
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
 
-      // Vérifie également la marge avec la voie des stands (côté droit)
-      const pitClearSq = (CONFIG.pitLane.lateralOffset + CONFIG.pitLane.halfWidth + 11.0) ** 2;
-      for (let j = 0; j < pitLaneSamples.length; j++) {
-        const pp = pitLaneSamples[j].p;
-        const dx = worldPos.x - pp.x;
-        const dz = worldPos.z - pp.z;
-        if (dx * dx + dz * dz < pitClearSq) return false;
+      // Teste le centre ET les 4 coins orientés de l'emprise réelle du gradin
+      const testOffsets = [
+        [0, 0],
+        [-halfDepth, -halfLength],
+        [ halfDepth, -halfLength],
+        [-halfDepth,  halfLength],
+        [ halfDepth,  halfLength]
+      ];
+
+      for (let c = 0; c < testOffsets.length; c++) {
+        const lx = testOffsets[c][0];
+        const lz = testOffsets[c][1];
+        const wx = worldPos.x + lx * cosY + lz * sinY;
+        const wz = worldPos.z - lx * sinY + lz * cosY;
+
+        for (let j = 0; j < n; j++) {
+          const tp = trackSamples[j].p;
+          const dx = wx - tp.x;
+          const dz = wz - tp.z;
+          if (dx * dx + dz * dz < minTrackDistSq) return false;
+        }
+
+        for (let j = 0; j < pitLaneSamples.length; j++) {
+          const pp = pitLaneSamples[j].p;
+          const dx = wx - pp.x;
+          const dz = wz - pp.z;
+          if (dx * dx + dz * dz < minPitDistSq) return false;
+        }
       }
 
       return true;
@@ -785,11 +801,11 @@
       const concreteMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
 
       const baseOffset = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth;
+      // Le gradin idx: 545 (qui chevauchait la sortie de la chicane et la zone des stands) a été supprimé.
       const candidateSpecs = [
-        { idx: 545, side: -1, length: 56, rows: 6, depth: 8.0, offset: baseOffset + 12.0 },
-        { idx: 165, side:  1, length: 44, rows: 5, depth: 7.0, offset: baseOffset + 11.5 },
-        { idx: 275, side: -1, length: 42, rows: 5, depth: 7.0, offset: baseOffset + 11.5 },
-        { idx: 430, side:  1, length: 38, rows: 4, depth: 6.5, offset: baseOffset + 11.5 }
+        { idx: 165, side:  1, length: 44, rows: 5, depth: 7.0, offset: baseOffset + 12.5 },
+        { idx: 275, side: -1, length: 42, rows: 5, depth: 7.0, offset: baseOffset + 12.5 },
+        { idx: 430, side:  1, length: 38, rows: 4, depth: 6.5, offset: baseOffset + 12.5 }
       ];
 
       candidateSpecs.forEach((sp, sIdx) => {
@@ -799,12 +815,12 @@
         const yaw = Math.atan2(sample.tangent.x, sample.tangent.z);
         const worldPos = sample.p.clone().addScaledVector(sample.right, sp.side * sp.offset);
 
-        // Évite de placer une tribune côté stands (droite) dans la zone des stands
-        const inPitZone = sp.side > 0 && (idx >= CONFIG.pitLane.startIndex - 10 || idx <= CONFIG.pitLane.endIndex + 25);
+        // Exclusion complète de la zone des stands (gauche et droite)
+        const inPitZone = (idx >= CONFIG.pitLane.startIndex - 35 || idx <= CONFIG.pitLane.endIndex + 30);
         if (inPitZone) return;
 
-        // Vérifie l'absence de chevauchement avec d'autres branches de la piste
-        if (!isGrandstandClearanceValid(worldPos, idx, sp.length * 0.5, sp.depth * 0.5)) return;
+        // Vérifie l'absence de chevauchement de tout le gradin (centre + 4 coins) avec la piste et la pit lane
+        if (!isGrandstandClearanceValid(worldPos, yaw, sp.length * 0.5, sp.depth * 0.5)) return;
 
         const standGroup = new THREE.Group();
         const base = new THREE.Mesh(new THREE.BoxGeometry(sp.depth, 2.2, sp.length), concreteMat);
