@@ -323,6 +323,14 @@
       if (loading) loading.classList.add('hidden');
     }
 
+    function getEl(id) {
+      return document.getElementById(id);
+    }
+    function setText(id, val) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    }
+
     window.addEventListener('error', (ev) => {
       showRuntimeError(ev.message || ev.error?.message || 'Erreur JS');
     });
@@ -675,10 +683,10 @@
       scene.add(trackGroup);
 
       // Mise à jour libellés UI
-      document.getElementById('menuTrackDesc').textContent = preset.desc;
-      document.getElementById('menuTrackMeta').textContent = preset.meta;
-      document.getElementById('hudMinimapTitle').textContent = preset.name.toUpperCase();
-      document.getElementById('loadingTrackLabel').textContent = preset.name;
+      setText('menuTrackDesc', preset.desc);
+      setText('menuTrackMeta', preset.meta);
+      setText('hudMinimapTitle', preset.name.toUpperCase());
+      setText('loadingTrackLabel', preset.name);
       document.title = `BANGER Turismo — ${preset.name}`;
 
       // Synchronisation pitLane CONFIG depuis le preset
@@ -1534,12 +1542,13 @@
       state.dnfPending = false;
       hideStatusToast();
 
-      document.getElementById('dnfTitle').textContent = title;
-      document.getElementById('dnfReason').textContent = reason;
-      document.getElementById('dnfLap').textContent = state.lap;
-      document.getElementById('dnfBest').textContent = state.bestLap !== null ? formatTime(state.bestLap) : '--:--.--';
+      setText('dnfTitle', title);
+      setText('dnfReason', reason);
+      setText('dnfLap', state.lap);
+      setText('dnfBest', state.bestLap !== null ? formatTime(state.bestLap) : '--:--.--');
 
-      const dnfOverlay = document.getElementById('dnfOverlay');
+      const dnfOverlay = getEl('dnfOverlay');
+      if (!dnfOverlay) return;
       dnfOverlay.classList.remove('hidden');
       dnfOverlay.classList.add('flex');
     }
@@ -1735,8 +1744,8 @@
     async function toggleAudio() {
       state.audioEnabled = !state.audioEnabled;
       const label = state.audioEnabled ? 'Audio : ON' : 'Audio : OFF';
-      document.getElementById('audioBtn').textContent = label;
-      document.getElementById('menuAudioBtn').textContent = label;
+      setText('audioBtn', label);
+      setText('menuAudioBtn', label);
 
       if (state.audioEnabled) {
         if (!audioCtx) {
@@ -1831,7 +1840,7 @@
     }
 
     function runLoadingScreen() {
-      const screen = document.getElementById('loadingScreen');
+      const screen = getEl('loadingScreen');
       const bar = document.getElementById('loadingBar');
       const status = document.getElementById('loadingStatus');
       const percent = document.getElementById('loadingPercent');
@@ -1845,17 +1854,16 @@
       const step = (now) => {
         const progress = Math.min(1, (now - start) / duration);
         const pct = Math.round(progress * 100);
-        bar.style.width = `${pct}%`;
-        percent.textContent = `${pct}%`;
-        status.textContent = progress < 0.52 ? 'démarrage des moteurs' : 'chauffe des pneus';
+        if (bar) bar.style.width = `${pct}%`;
+        if (percent) percent.textContent = `${pct}%`;
+        if (status) status.textContent = progress < 0.52 ? 'démarrage des moteurs' : 'chauffe des pneus';
 
         if (progress < 1) {
           requestAnimationFrame(step);
         } else {
-          screen.classList.add('opacity-0', 'pointer-events-none');
-          menu.classList.remove('hidden');
-          menu.classList.add('flex');
-          setTimeout(() => screen.remove(), 550);
+          if (screen) screen.classList.add('opacity-0', 'pointer-events-none');
+          if (menu) { menu.classList.remove('hidden'); menu.classList.add('flex'); }
+          setTimeout(() => { if (screen) screen.remove(); }, 550);
         }
       };
 
@@ -1887,11 +1895,11 @@
 
       inputs.gas = 0; inputs.brake = 0; inputs.left = 0; inputs.right = 0; inputs.handbrake = 0;
 
-      const dnfOverlay = document.getElementById('dnfOverlay');
-      dnfOverlay.classList.add('hidden'); dnfOverlay.classList.remove('flex');
+      const dnfOverlay = getEl('dnfOverlay');
+      if (dnfOverlay) { dnfOverlay.classList.add('hidden'); dnfOverlay.classList.remove('flex'); }
 
-      const confirmModal = document.getElementById('confirmMenuModal');
-      confirmModal.classList.add('hidden'); confirmModal.classList.remove('flex');
+      const confirmModal = getEl('confirmMenuModal');
+      if (confirmModal) { confirmModal.classList.add('hidden'); confirmModal.classList.remove('flex'); }
 
       state.wear.tires = 100;
       state.wear.fuel = 100;
@@ -1930,11 +1938,11 @@
       state.started = false;
       resetCar();
 
-      document.getElementById('hud').classList.add('hidden');
-      document.getElementById('touchControls').style.display = 'none';
+      getEl('hud')?.classList.add('hidden');
+      const tcOff = getEl('touchControls'); if (tcOff) tcOff.style.display = 'none';
 
-      const menu = document.getElementById('menuOverlay');
-      menu.classList.remove('hidden'); menu.classList.add('flex');
+      const menu = getEl('menuOverlay');
+      if (menu) { menu.classList.remove('hidden'); menu.classList.add('flex'); }
 
       if (engineGain && audioCtx && audioCtx.state === 'running') engineGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
     }
@@ -2269,49 +2277,55 @@
     }
 
     function updateHUD() {
-      document.getElementById('hudSpeed').textContent = Math.round(state.vel.length() * 3.6);
-      document.getElementById('hudGear').textContent = state.gear === 0 ? 'R' : state.gear;
-      document.getElementById('hudSectorName').textContent = getSectorName(state.trackIndex);
-      const pitBadge = document.getElementById('hudPitStatus');
-      if (state.pit.inPit && state.pit.statusText) { pitBadge.textContent = state.pit.statusText; pitBadge.classList.remove('hidden'); }
-      else pitBadge.classList.add('hidden');
-      document.getElementById('hudRpmText').textContent = Math.round(state.rpm);
-      document.getElementById('hudRpmBar').style.width = `${(state.rpm / CONFIG.redlineRpm) * 100}%`;
-      document.getElementById('gLat').textContent = state.gLat.toFixed(2);
-      document.getElementById('gLon').textContent = state.gLon.toFixed(2);
-      document.getElementById('gDot').style.transform = `translate(${state.gLat * 14}px, ${-state.gLon * 14}px)`;
-      document.getElementById('hudLap').textContent = state.lap;
-      if (!state.exploded && !state.dnf) document.getElementById('hudTime').textContent = formatTime((performance.now() - state.lapStartTime) / 1000);
-      if (state.bestLap !== null) document.getElementById('hudBest').textContent = formatTime(state.bestLap);
+      setText('hudSpeed', Math.round(state.vel.length() * 3.6));
+      setText('hudGear', state.gear === 0 ? 'R' : state.gear);
+      setText('hudSectorName', getSectorName(state.trackIndex));
+      const pitBadge = getEl('hudPitStatus');
+      if (pitBadge) {
+        if (state.pit.inPit && state.pit.statusText) { pitBadge.textContent = state.pit.statusText; pitBadge.classList.remove('hidden'); }
+        else pitBadge.classList.add('hidden');
+      }
+      setText('hudRpmText', Math.round(state.rpm));
+      { const _el = getEl('hudRpmBar'); if (_el) _el.style.width = `${(state.rpm / CONFIG.redlineRpm) * 100}%`; }
+      setText('gLat', state.gLat.toFixed(2));
+      setText('gLon', state.gLon.toFixed(2));
+      { const _el = getEl('gDot'); if (_el) _el.style.transform = `translate(${state.gLat * 14}px, ${-state.gLon * 14}px)`; }
+      setText('hudLap', state.lap);
+      if (!state.exploded && !state.dnf) setText('hudTime', formatTime((performance.now() - state.lapStartTime) / 1000));
+      if (state.bestLap !== null) setText('hudBest', formatTime(state.bestLap));
 
       const tPct = Math.round(state.wear.tires), fPct = Math.round(state.wear.fuel), hPct = Math.round(state.wear.health);
       const crit = CONFIG.wear.criticalThreshold;
 
       const tireVal = document.getElementById('hudTireVal'), tireBar = document.getElementById('hudTireBar');
-      tireVal.textContent = `${tPct}%`; tireVal.className = tPct <= crit ? 'text-rose-400' : 'text-emerald-300';
-      tireBar.style.width = `${tPct}%`; tireBar.className = `h-full transition-all duration-150 ${tPct <= crit ? 'bg-rose-500' : 'bg-emerald-400'}`;
+      if (tireVal) { tireVal.textContent = `${tPct}%`; tireVal.className = tPct <= crit ? 'text-rose-400' : 'text-emerald-300'; }
+      if (tireBar) { tireBar.style.width = `${tPct}%`; tireBar.className = `h-full transition-all duration-150 ${tPct <= crit ? 'bg-rose-500' : 'bg-emerald-400'}`; }
 
       const fuelVal = document.getElementById('hudFuelVal'), fuelBar = document.getElementById('hudFuelBar');
-      fuelVal.textContent = `${fPct}%`; fuelVal.className = fPct <= crit ? 'text-rose-400' : 'text-sky-300';
-      fuelBar.style.width = `${fPct}%`; fuelBar.className = `h-full transition-all duration-150 ${fPct <= crit ? 'bg-rose-500' : 'bg-sky-400'}`;
+      if (fuelVal) { fuelVal.textContent = `${fPct}%`; fuelVal.className = fPct <= crit ? 'text-rose-400' : 'text-sky-300'; }
+      if (fuelBar) { fuelBar.style.width = `${fPct}%`; fuelBar.className = `h-full transition-all duration-150 ${fPct <= crit ? 'bg-rose-500' : 'bg-sky-400'}`; }
 
       const healthVal = document.getElementById('hudHealthVal'), healthBar = document.getElementById('hudHealthBar');
-      healthVal.textContent = `${hPct}%`; healthVal.className = hPct <= crit ? 'text-rose-400' : 'text-emerald-300';
-      healthBar.style.width = `${hPct}%`; healthBar.className = `h-full transition-all duration-150 ${hPct <= crit ? 'bg-rose-500' : 'bg-emerald-400'}`;
+      if (healthVal) { healthVal.textContent = `${hPct}%`; healthVal.className = hPct <= crit ? 'text-rose-400' : 'text-emerald-300'; }
+      if (healthBar) { healthBar.style.width = `${hPct}%`; healthBar.className = `h-full transition-all duration-150 ${hPct <= crit ? 'bg-rose-500' : 'bg-emerald-400'}`; }
 
       const alertEl = document.getElementById('hudWearAlert');
-      if (state.wear.tires <= 0 && state.wear.fuel <= 0) { alertEl.textContent = 'PNEUS ÉCLATÉS • PANNE SÈCHE'; alertEl.classList.remove('hidden'); }
-      else if (state.wear.tires <= 0) { alertEl.textContent = 'PNEUS ÉCLATÉS (0 %) — MOTRICITÉ COUPÉE'; alertEl.classList.remove('hidden'); }
-      else if (state.wear.fuel <= 0) { alertEl.textContent = 'PANNE SÈCHE (0 %) — ROUE LIBRE'; alertEl.classList.remove('hidden'); }
-      else if (tPct <= crit || fPct <= crit || hPct <= crit) { alertEl.textContent = 'USURE CRITIQUE — STAND OPTIONNEL'; alertEl.classList.remove('hidden'); }
-      else alertEl.classList.add('hidden');
+      if (alertEl) {
+        if (state.wear.tires <= 0 && state.wear.fuel <= 0) { alertEl.textContent = 'PNEUS ÉCLATÉS • PANNE SÈCHE'; alertEl.classList.remove('hidden'); }
+        else if (state.wear.tires <= 0) { alertEl.textContent = 'PNEUS ÉCLATÉS (0 %) — MOTRICITÉ COUPÉE'; alertEl.classList.remove('hidden'); }
+        else if (state.wear.fuel <= 0) { alertEl.textContent = 'PANNE SÈCHE (0 %) — ROUE LIBRE'; alertEl.classList.remove('hidden'); }
+        else if (tPct <= crit || fPct <= crit || hPct <= crit) { alertEl.textContent = 'USURE CRITIQUE — STAND OPTIONNEL'; alertEl.classList.remove('hidden'); }
+        else alertEl.classList.add('hidden');
+      }
 
       drawMinimap();
     }
 
     function drawMinimap() {
-      const c = document.getElementById('minimapCanvas');
+      const c = getEl('minimapCanvas');
+      if (!c) return;
       const ctx = c.getContext('2d');
+      if (!ctx) return;
       ctx.clearRect(0, 0, c.width, c.height);
 
       const pad = 14;
@@ -2359,7 +2373,7 @@
     // 8. CONTRÔLES & BOUCLE PRINCIPALE
     // =========================================================================
     function bindControls() {
-      document.getElementById('runtimeErrorCloseBtn').addEventListener('click', () => {
+      getEl('runtimeErrorCloseBtn')?.addEventListener('click', () => {
         document.getElementById('runtimeErrorBanner').classList.add('hidden');
       });
 
@@ -2390,7 +2404,7 @@
       };
       bindTouch('tLeft', 'left'); bindTouch('tRight', 'right'); bindTouch('tBrake', 'brake'); bindTouch('tGas', 'gas');
 
-      document.getElementById('startBtn').addEventListener('click', () => {
+      getEl('startBtn')?.addEventListener('click', () => {
         resetCar();
         state.started = true;
         state.lapStartTime = performance.now();
@@ -2399,16 +2413,16 @@
         document.getElementById('hud').classList.remove('hidden');
         if ('ontouchstart' in window) document.getElementById('touchControls').style.display = 'flex';
       });
-      document.getElementById('restartBtn').addEventListener('click', resetCar);
-      document.getElementById('dnfMenuBtn').addEventListener('click', returnToMainMenu);
-      document.getElementById('hudMenuBtn').addEventListener('click', openConfirmMenuModal);
-      document.getElementById('cancelReturnMenuBtn').addEventListener('click', closeConfirmMenuModal);
-      document.getElementById('confirmReturnMenuBtn').addEventListener('click', returnToMainMenu);
-      document.getElementById('camBtn').addEventListener('click', cycleCamera);
-      document.getElementById('resetBtn').addEventListener('click', resetCar);
-      document.getElementById('audioBtn').addEventListener('click', toggleAudio);
-      document.getElementById('menuAudioBtn').addEventListener('click', toggleAudio);
-      document.getElementById('touchToggleBtn').addEventListener('click', () => {
+      getEl('restartBtn')?.addEventListener('click', resetCar);
+      getEl('dnfMenuBtn')?.addEventListener('click', returnToMainMenu);
+      getEl('hudMenuBtn')?.addEventListener('click', openConfirmMenuModal);
+      getEl('cancelReturnMenuBtn')?.addEventListener('click', closeConfirmMenuModal);
+      getEl('confirmReturnMenuBtn')?.addEventListener('click', returnToMainMenu);
+      getEl('camBtn')?.addEventListener('click', cycleCamera);
+      getEl('resetBtn')?.addEventListener('click', resetCar);
+      getEl('audioBtn')?.addEventListener('click', toggleAudio);
+      getEl('menuAudioBtn')?.addEventListener('click', toggleAudio);
+      getEl('touchToggleBtn')?.addEventListener('click', () => {
         const tc = document.getElementById('touchControls');
         tc.style.display = tc.style.display !== 'flex' ? 'flex' : 'none';
       });
@@ -2436,7 +2450,7 @@
     function cycleCamera() {
       state.camMode = (state.camMode + 1) % 3;
       const names = ['Externe', 'Éloignée', 'Capot'];
-      document.getElementById('camBtn').textContent = `Cam : ${names[state.camMode]} (C)`;
+      setText('camBtn', `Cam : ${names[state.camMode]} (C)`);
     }
 
     let lastTime = performance.now();
