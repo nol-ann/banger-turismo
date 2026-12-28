@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>BANGER Turismo — Spa-Francorchamps</title>
+  <title>BANGER Turismo — Circuit Principal</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
@@ -49,7 +49,7 @@
     <div class="w-full max-w-md space-y-6 text-center">
       <div class="inline-flex items-center gap-2.5 text-xs tracking-[0.28em] uppercase text-slate-400 font-semibold">
         <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
-        <span>Spa-Francorchamps</span>
+        <span>Circuit Principal</span>
       </div>
 
       <h1 class="font-display text-4xl sm:text-5xl font-extrabold tracking-tight">
@@ -77,7 +77,7 @@
         <span class="text-white">BANGER</span> <span class="text-rose-500">Turismo</span>
       </h2>
       <p class="text-sm text-slate-300 max-w-md">
-        Spa-Francorchamps — Prêt pour le tour chronométré ? Stands optionnels avec usure progressive. Choisis la météo ou lance directement la session.
+        Circuit Principal — Prêt pour le tour chronométré ? Stands optionnels avec usure progressive. Choisis la météo ou lance directement la session.
       </p>
       <div class="flex flex-wrap gap-2 pt-1">
         <button data-weather="day" class="weather-btn px-3 py-1 rounded-lg text-xs font-semibold bg-rose-600 text-white">Jour</button>
@@ -97,7 +97,35 @@
 
     <div class="flex items-end justify-between text-[11px] text-slate-400">
       <div>ZQSD / Flèches • Espace Frein à main • C Caméra • R Réinitialiser</div>
-      <div class="font-display tracking-widest hidden sm:block">SPA-FRANCORCHAMPS • 7,004 KM</div>
+      <div class="font-display tracking-widest hidden sm:block">CIRCUIT PRINCIPAL • 7,004 KM</div>
+    </div>
+  </div>
+
+  <!-- Écran DNF / Explosion -->
+  <div id="dnfOverlay" class="fixed inset-0 z-40 hidden items-center justify-center p-6 bg-slate-950/75 backdrop-blur-sm">
+    <div class="glass rounded-3xl p-7 w-full max-w-md text-center space-y-5 border border-rose-500/40">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400/50 text-[11px] font-display font-bold tracking-widest text-rose-300 uppercase">
+        Abandon — DNF
+      </div>
+      <h3 class="font-display text-3xl font-extrabold text-white tracking-tight">
+        VOITURE DÉTRUITE
+      </h3>
+      <p id="dnfReason" class="text-sm text-slate-300">
+        Intégrité mécanique tombée à 0 %.
+      </p>
+      <div class="grid grid-cols-2 gap-3 text-xs pt-1">
+        <div class="rounded-xl bg-slate-900/80 border border-white/10 p-3">
+          <div class="text-[10px] text-slate-400 font-display uppercase">Tour atteint</div>
+          <div id="dnfLap" class="font-display text-xl font-bold text-white mt-0.5">1</div>
+        </div>
+        <div class="rounded-xl bg-slate-900/80 border border-white/10 p-3">
+          <div class="text-[10px] text-slate-400 font-display uppercase">Meilleur tour</div>
+          <div id="dnfBest" class="font-display text-xl font-bold text-emerald-400 mt-0.5">--:--.--</div>
+        </div>
+      </div>
+      <button id="restartBtn" class="btn-primary w-full py-3.5 rounded-xl font-display text-sm font-bold tracking-wider uppercase text-white">
+        Relancer la course
+      </button>
     </div>
   </div>
 
@@ -156,7 +184,7 @@
 
         <!-- Mini-carte synchronisée -->
         <div class="glass rounded-2xl p-2.5 w-44 sm:w-48">
-          <div class="text-[9px] font-display tracking-widest text-slate-400 mb-1">SPA-FRANCORCHAMPS</div>
+          <div class="text-[9px] font-display tracking-widest text-slate-400 mb-1">CIRCUIT PRINCIPAL</div>
           <canvas id="minimapCanvas" width="180" height="140" class="w-full h-auto rounded-lg bg-slate-950/70"></canvas>
         </div>
       </div>
@@ -259,6 +287,9 @@
         endIndex: 28,
         lateralOffset: 17.5,
         halfWidth: 4.2,
+        detectionMargin: 0.6,
+        entryU: 0.12,
+        exitU: 0.88,
         speedLimitKmh: 80,
         stopDurationSec: 3.5,
         stopCenterRatio: 0.52,
@@ -268,6 +299,8 @@
 
     const state = {
       started: false,
+      exploded: false,
+      explosionReason: '',
       weather: 'day',
       camMode: 0,
       audioEnabled: false,
@@ -318,6 +351,7 @@
     // Variables Three.js
     let scene, camera, renderer, dirLight, hemiLight;
     let carGroup, wheelGroups = [], frontWheelPivots = [];
+    let explosionParticles = [];
     let trackCurve, trackSamples = [];
     let pitLaneSamples = [], pitWallSegments = [], grandstandColliders = [], grandstandSpecs = [];
     let standCrowdBodyMesh = null, standCrowdHeadMesh = null, tracksideCrowdBodyMesh = null, tracksideCrowdHeadMesh = null;
@@ -389,7 +423,7 @@
     }
 
     // =========================================================================
-    // 3. CIRCUIT DE SPA-FRANCORCHAMPS
+    // 3. CIRCUIT PRINCIPAL
     // =========================================================================
     function buildSpaTrack() {
       const pts = [
@@ -759,7 +793,6 @@
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
 
-      // Teste le centre ET les 4 coins orientés de l'emprise réelle du gradin
       const testOffsets = [
         [0, 0],
         [-halfDepth, -halfLength],
@@ -801,7 +834,6 @@
       const concreteMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
 
       const baseOffset = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth;
-      // Le gradin idx: 545 (qui chevauchait la sortie de la chicane et la zone des stands) a été supprimé.
       const candidateSpecs = [
         { idx: 165, side:  1, length: 44, rows: 5, depth: 7.0, offset: baseOffset + 12.5 },
         { idx: 275, side: -1, length: 42, rows: 5, depth: 7.0, offset: baseOffset + 12.5 },
@@ -815,11 +847,9 @@
         const yaw = Math.atan2(sample.tangent.x, sample.tangent.z);
         const worldPos = sample.p.clone().addScaledVector(sample.right, sp.side * sp.offset);
 
-        // Exclusion complète de la zone des stands (gauche et droite)
         const inPitZone = (idx >= CONFIG.pitLane.startIndex - 35 || idx <= CONFIG.pitLane.endIndex + 30);
         if (inPitZone) return;
 
-        // Vérifie l'absence de chevauchement de tout le gradin (centre + 4 coins) avec la piste et la pit lane
         if (!isGrandstandClearanceValid(worldPos, yaw, sp.length * 0.5, sp.depth * 0.5)) return;
 
         const standGroup = new THREE.Group();
@@ -855,7 +885,6 @@
         const placedSpec = { ...sp, idx, worldPos: worldPos.clone(), yaw };
         grandstandSpecs.push(placedSpec);
 
-        // Hitbox orientée OBB (évite les sphères géantes qui débordent sur la piste)
         grandstandColliders.push({
           x: worldPos.x,
           z: worldPos.z,
@@ -899,7 +928,7 @@
 
         const center = s.p.clone().addScaledVector(s.right, lateralOffset * blend);
         center.y = s.p.y + 0.12;
-        pitLaneSamples.push({ p: center, tangent: s.tangent.clone(), right: s.right.clone(), u, trackIdx });
+        pitLaneSamples.push({ p: center, tangent: s.tangent.clone(), right: s.right.clone(), u, trackIdx, blend });
 
         const leftPt = center.clone().addScaledVector(s.right, -halfWidth);
         const rightPt = center.clone().addScaledVector(s.right, halfWidth);
@@ -1010,7 +1039,6 @@
         return seed / 4294967296;
       };
 
-      // Utilise uniquement les gradins effectivement validés et placés
       grandstandSpecs.forEach((sp, sIdx) => {
         const sample = trackSamples[sp.idx];
         const yaw = sp.yaw;
@@ -1323,6 +1351,139 @@
     }
 
     // =========================================================================
+    // 4B. EXPLOSION VISUELLE, SONORE & ÉTAT DNF
+    // =========================================================================
+    function clearExplosionParticles() {
+      for (let i = 0; i < explosionParticles.length; i++) {
+        const p = explosionParticles[i];
+        scene.remove(p.mesh);
+        if (p.mesh.geometry) p.mesh.geometry.dispose();
+        if (p.mesh.material) p.mesh.material.dispose();
+      }
+      explosionParticles = [];
+    }
+
+    function playExplosionSound() {
+      if (!audioCtx || !state.audioEnabled || audioCtx.state !== 'running') return;
+      try {
+        const now = audioCtx.currentTime;
+        // Bruit blanc filtré (souffle d'explosion)
+        const bufferSize = Math.floor(audioCtx.sampleRate * 0.9);
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 0.25));
+        }
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1200, now);
+        filter.frequency.exponentialRampToValueAtTime(110, now + 0.85);
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.45, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+        noise.start(now);
+
+        // Coupure moteur
+        if (engineGain) engineGain.gain.setTargetAtTime(0.0001, now, 0.04);
+      } catch (_) {}
+    }
+
+    function triggerExplosion(reason) {
+      if (state.exploded) return;
+      state.exploded = true;
+      state.explosionReason = reason || 'Usure critique atteinte (0 %).';
+      state.vel.set(0, 0, 0);
+      state.yawRate = 0;
+      state.throttle = 0;
+      state.brake = 0;
+      inputs.gas = 0;
+      inputs.brake = 0;
+      inputs.left = 0;
+      inputs.right = 0;
+      inputs.handbrake = 0;
+
+      // Léger basculement visuel de l'épave
+      carGroup.rotation.z += 0.14;
+      carGroup.rotation.x -= 0.06;
+
+      playExplosionSound();
+
+      // Génération des particules 3D (feu / fumée / débris)
+      clearExplosionParticles();
+      const colors = [0xff4500, 0xff9900, 0xfacc15, 0x334155, 0x0f172a];
+      for (let i = 0; i < 70; i++) {
+        const isSmoke = i >= 42;
+        const size = isSmoke ? (0.45 + Math.random() * 0.6) : (0.2 + Math.random() * 0.45);
+        const geo = new THREE.BoxGeometry(size, size, size);
+        const mat = new THREE.MeshBasicMaterial({
+          color: colors[isSmoke ? (3 + Math.floor(Math.random() * 2)) : Math.floor(Math.random() * 3)],
+          transparent: true,
+          opacity: isSmoke ? 0.78 : 0.95
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(
+          state.pos.x + (Math.random() - 0.5) * 1.8,
+          state.pos.y + 0.6 + Math.random() * 0.8,
+          state.pos.z + (Math.random() - 0.5) * 2.4
+        );
+        scene.add(mesh);
+
+        const angle = Math.random() * Math.PI * 2;
+        const speed = isSmoke ? (2 + Math.random() * 6) : (6 + Math.random() * 14);
+        explosionParticles.push({
+          mesh,
+          vel: new THREE.Vector3(
+            Math.cos(angle) * speed,
+            isSmoke ? (4 + Math.random() * 7) : (5 + Math.random() * 12),
+            Math.sin(angle) * speed
+          ),
+          life: 0,
+          maxLife: isSmoke ? (2.2 + Math.random() * 1.2) : (0.9 + Math.random() * 0.8),
+          isSmoke
+        });
+      }
+
+      // Affichage du résumé DNF
+      document.getElementById('dnfReason').textContent = state.explosionReason;
+      document.getElementById('dnfLap').textContent = state.lap;
+      document.getElementById('dnfBest').textContent = state.bestLap !== null ? formatTime(state.bestLap) : '--:--.--';
+      const dnfOverlay = document.getElementById('dnfOverlay');
+      dnfOverlay.classList.remove('hidden');
+      dnfOverlay.classList.add('flex');
+    }
+
+    function updateExplosionParticles(dt) {
+      if (explosionParticles.length === 0) return;
+      for (let i = explosionParticles.length - 1; i >= 0; i--) {
+        const p = explosionParticles[i];
+        p.life += dt;
+        const progress = p.life / p.maxLife;
+        if (progress >= 1) {
+          scene.remove(p.mesh);
+          if (p.mesh.geometry) p.mesh.geometry.dispose();
+          if (p.mesh.material) p.mesh.material.dispose();
+          explosionParticles.splice(i, 1);
+          continue;
+        }
+        p.vel.y -= (p.isSmoke ? -1.8 : 16.0) * dt;
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.mesh.rotation.x += dt * 3.5;
+        p.mesh.rotation.y += dt * 2.8;
+        const scale = p.isSmoke ? (1 + progress * 2.1) : Math.max(0.1, 1 - progress * 0.7);
+        p.mesh.scale.setScalar(scale);
+        p.mesh.material.opacity = (1 - progress) * (p.isSmoke ? 0.75 : 0.95);
+      }
+    }
+
+    // =========================================================================
     // 5. AUDIO MOTEUR (WEB AUDIO API)
     // =========================================================================
     let engineFilter = null;
@@ -1473,6 +1634,18 @@
     // =========================================================================
     function resetCar() {
       const s = trackSamples[0];
+      state.exploded = false;
+      state.explosionReason = '';
+      clearExplosionParticles();
+
+      const dnfOverlay = document.getElementById('dnfOverlay');
+      dnfOverlay.classList.add('hidden');
+      dnfOverlay.classList.remove('flex');
+
+      state.wear.tires = 100;
+      state.wear.fuel = 100;
+      state.wear.health = 100;
+
       state.pos.copy(s.p);
       state.vel.set(0, 0, 0);
       state.yaw = Math.atan2(s.tangent.x, s.tangent.z);
@@ -1484,10 +1657,17 @@
       state.gLat = 0;
       state.gLon = 0;
       state.trackIndex = 0;
+      state.lap = 1;
       state.lapStartTime = performance.now();
       state.passedHalf = false;
+      state.pit.inPit = false;
       state.pit.stopTimer = 0;
+      state.pit.cooldown = 0;
       state.pit.statusText = '';
+      state.roll = 0;
+      state.pitch = 0;
+      state.suspY = 0;
+      state.suspVel = 0;
       syncCarVisuals();
     }
 
@@ -1519,6 +1699,8 @@
     }
 
     function updatePhysics(dt) {
+      if (state.exploded) return;
+
       const fwd = new THREE.Vector3(Math.sin(state.yaw), 0, Math.cos(state.yaw));
       const rgt = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
 
@@ -1593,6 +1775,20 @@
       const fuelFactor = 0.35 + 0.65 * state.throttle;
       state.wear.fuel = Math.max(0, state.wear.fuel - dt * CONFIG.wear.fuelDrainPerSec * fuelFactor * wearScale);
 
+      // Explosion immédiate si un indicateur atteint 0 %
+      if (state.wear.tires <= 0) {
+        triggerExplosion('Éclatement des pneus (0 %).');
+        return;
+      }
+      if (state.wear.fuel <= 0) {
+        triggerExplosion('Panne sèche critique (carburant à 0 %).');
+        return;
+      }
+      if (state.wear.health <= 0) {
+        triggerExplosion('Intégrité mécanique tombée à 0 %.');
+        return;
+      }
+
       const fuelPowerMult = state.wear.fuel <= 0 ? 0.25 : (state.wear.fuel < 15 ? 0.85 : 1.0);
       const healthPowerMult = state.wear.health < 35 ? 0.8 : (state.wear.health < 65 ? 0.93 : 1.0);
       const tireGripMult = 0.62 + 0.38 * (state.wear.tires / 100);
@@ -1645,18 +1841,27 @@
       const interpY = THREE.MathUtils.lerp(closest.p.y, nextSample.p.y, frac);
       state.pos.y = interpY + 0.08;
 
-      // Voie des stands optionnelle : ravitaillement, pneus et réparation si arrêt dans le box
+      // Voie des stands : détection strictement recalée hors de la ligne droite principale
       if (state.pit.cooldown > 0) state.pit.cooldown -= dt;
+      const relFromMain = state.pos.clone().sub(closest.p);
+      const latFromMainTrack = relFromMain.dot(closest.right);
+
       let bestPitIdx = -1;
-      let bestPitDistSq = (CONFIG.pitLane.halfWidth + 2.8) ** 2;
-      for (let i = 0; i < pitLaneSamples.length; i++) {
-        const ps = pitLaneSamples[i];
-        const dx = state.pos.x - ps.p.x;
-        const dz = state.pos.z - ps.p.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < bestPitDistSq) {
-          bestPitDistSq = dSq;
-          bestPitIdx = i;
+      const maxPitDist = CONFIG.pitLane.halfWidth + CONFIG.pitLane.detectionMargin;
+      let bestPitDistSq = maxPitDist * maxPitDist;
+
+      // On n'est dans la voie des stands que si l'on a quitté la piste principale vers la droite
+      if (latFromMainTrack > CONFIG.roadHalfWidth + 1.0) {
+        for (let i = 0; i < pitLaneSamples.length; i++) {
+          const ps = pitLaneSamples[i];
+          if (ps.u < CONFIG.pitLane.entryU || ps.u > CONFIG.pitLane.exitU) continue;
+          const dx = state.pos.x - ps.p.x;
+          const dz = state.pos.z - ps.p.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestPitDistSq) {
+            bestPitDistSq = dSq;
+            bestPitIdx = i;
+          }
         }
       }
 
@@ -1715,6 +1920,10 @@
           state.yawRate *= 0.45;
           applyCollisionDamage(Math.min(CONFIG.wear.damagePerCollision, Math.abs(vLat) * 0.45));
           playShiftPop();
+          if (state.wear.health <= 0) {
+            triggerExplosion('Intégrité mécanique tombée à 0 % suite à un impact.');
+            return;
+          }
         }
       }
 
@@ -1764,6 +1973,10 @@
             state.vel.multiplyScalar(0.78);
             applyCollisionDamage(CONFIG.wear.damagePerCollision);
             playShiftPop();
+            if (state.wear.health <= 0) {
+              triggerExplosion('Intégrité mécanique tombée à 0 % suite à un impact.');
+              return;
+            }
           }
         }
       }
@@ -1802,7 +2015,6 @@
         }
       }
 
-      // Validation de tour sans passage obligatoire par les stands
       if (state.trackIndex > trackSamples.length * 0.45 && state.trackIndex < trackSamples.length * 0.65) {
         state.passedHalf = true;
       }
@@ -1891,13 +2103,13 @@
 
     function getSectorName(trackIndex) {
       const ratio = trackIndex / Math.max(1, trackSamples.length);
-      if (ratio < 0.08) return 'Ligne de départ / La Source';
-      if (ratio < 0.22) return 'Eau Rouge / Raidillon';
-      if (ratio < 0.36) return 'Ligne droite de Kemmel';
-      if (ratio < 0.52) return 'Les Combes / Bruxelles';
-      if (ratio < 0.72) return 'Pouhon / Fagnes';
-      if (ratio < 0.88) return 'Stavelot / Blanchimont';
-      return 'Chicane Arrêt de Bus';
+      if (ratio < 0.08) return 'Ligne de départ / Secteur 1';
+      if (ratio < 0.22) return 'Secteur 1 / Montée';
+      if (ratio < 0.36) return 'Ligne droite';
+      if (ratio < 0.52) return 'Secteur 2';
+      if (ratio < 0.72) return 'Secteur 2 / Enchaînement';
+      if (ratio < 0.88) return 'Secteur 3';
+      return 'Chicane finale';
     }
 
     function updateHUD() {
@@ -1918,7 +2130,9 @@
       document.getElementById('gLon').textContent = state.gLon.toFixed(2);
       document.getElementById('gDot').style.transform = `translate(${state.gLat * 14}px, ${-state.gLon * 14}px)`;
       document.getElementById('hudLap').textContent = state.lap;
-      document.getElementById('hudTime').textContent = formatTime((performance.now() - state.lapStartTime) / 1000);
+      if (!state.exploded) {
+        document.getElementById('hudTime').textContent = formatTime((performance.now() - state.lapStartTime) / 1000);
+      }
       if (state.bestLap !== null) document.getElementById('hudBest').textContent = formatTime(state.bestLap);
 
       // Mise à jour de l'usure progressive
@@ -2012,13 +2226,14 @@
     // =========================================================================
     function bindControls() {
       window.addEventListener('keydown', e => {
+        if (e.code === 'KeyC') cycleCamera();
+        if (e.code === 'KeyR') resetCar();
+        if (state.exploded) return;
         if (['ArrowUp', 'KeyW', 'KeyZ'].includes(e.code)) inputs.gas = 1;
         if (['ArrowDown', 'KeyS'].includes(e.code)) inputs.brake = 1;
         if (['ArrowLeft', 'KeyA', 'KeyQ'].includes(e.code)) inputs.left = 1;
         if (['ArrowRight', 'KeyD'].includes(e.code)) inputs.right = 1;
         if (e.code === 'Space') inputs.handbrake = 1;
-        if (e.code === 'KeyC') cycleCamera();
-        if (e.code === 'KeyR') resetCar();
       });
       window.addEventListener('keyup', e => {
         if (['ArrowUp', 'KeyW', 'KeyZ'].includes(e.code)) inputs.gas = 0;
@@ -2030,8 +2245,17 @@
 
       const bindTouch = (id, key) => {
         const el = document.getElementById(id);
-        const on = e => { e.preventDefault(); inputs[key] = 1; el.classList.add('active'); };
-        const off = e => { e.preventDefault(); inputs[key] = 0; el.classList.remove('active'); };
+        const on = e => {
+          e.preventDefault();
+          if (state.exploded) return;
+          inputs[key] = 1;
+          el.classList.add('active');
+        };
+        const off = e => {
+          e.preventDefault();
+          inputs[key] = 0;
+          el.classList.remove('active');
+        };
         el.addEventListener('touchstart', on); el.addEventListener('touchend', off);
         el.addEventListener('mousedown', on); el.addEventListener('mouseup', off); el.addEventListener('mouseleave', off);
       };
@@ -2049,6 +2273,7 @@
         document.getElementById('hud').classList.remove('hidden');
         if ('ontouchstart' in window) document.getElementById('touchControls').style.display = 'flex';
       });
+      document.getElementById('restartBtn').addEventListener('click', resetCar);
       document.getElementById('camBtn').addEventListener('click', cycleCamera);
       document.getElementById('resetBtn').addEventListener('click', resetCar);
       document.getElementById('audioBtn').addEventListener('click', toggleAudio);
@@ -2085,6 +2310,7 @@
         updatePhysics(dt);
         updateHUD();
       }
+      updateExplosionParticles(dt);
       updateSpectators(now * 0.001);
       updateCamera(dt);
       renderer.render(scene, camera);
