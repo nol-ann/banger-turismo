@@ -47,7 +47,7 @@
   <!-- Flash visuel explosion -->
   <div id="explosionFlash" class="fixed inset-0 z-40 pointer-events-none bg-amber-100 opacity-0 transition-opacity duration-200"></div>
 
-  <!-- Toast de statut (panne / éclatement) -->
+  <!-- Toast de statut (panne / éclatement / stands) -->
   <div id="statusToast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 hidden pointer-events-none">
     <div class="glass px-4 py-2 rounded-full border border-rose-400/50 text-xs font-display font-bold tracking-wider text-rose-200">
       <span id="statusToastText"></span>
@@ -166,7 +166,7 @@
           Relancer
         </button>
         <button id="dnfMenuBtn" class="glass w-full py-3.5 rounded-xl font-display text-xs font-bold tracking-wider uppercase text-slate-200 hover:bg-slate-800">
-          Menu Principal
+          Retourner au Menu Principal
         </button>
       </div>
     </div>
@@ -376,6 +376,7 @@
       roadHalfWidth: 11,
       curbWidth: 1.2,
       runoffWidth: 9.0,
+      offTrackMaxSpeedKmh: 128,
       crowdDensity: 0.72,
       maxSteerAngle: 0.48,
       grandstand: {
@@ -383,10 +384,11 @@
         colliderPadding: 1.15
       },
       wear: {
-        tireDrainPerSec: 0.24,
-        tireSlipMultiplier: 0.55,
-        fuelDrainPerSec: 0.19,
-        damagePerCollision: 7.5,
+        tireDrainPerSec: 0.22,
+        tireSlipMultiplier: 0.52,
+        fuelDrainPerSec: 0.17,
+        damagePerCollision: 9.5,
+        offTrackDamagePerSec: 1.4,
         criticalThreshold: 25
       },
       pitLane: {
@@ -394,7 +396,6 @@
         endIndex: 28,
         lateralOffset: 17.5,
         halfWidth: 4.2,
-        detectionMargin: 0.6,
         entryU: 0.14,
         exitU: 0.86,
         speedLimitKmh: 80,
@@ -421,8 +422,7 @@
           entryU: 0.14,
           exitU: 0.86,
           stopCenterRatio: 0.52,
-          stopHalfWindow: 0.08,
-          minLatFromTrack: 12.5
+          stopHalfWindow: 0.08
         },
         grandstands: [
           { idx: 165, side:  1, length: 44, rows: 5, depth: 7.0 },
@@ -464,8 +464,7 @@
           entryU: 0.16,
           exitU: 0.84,
           stopCenterRatio: 0.50,
-          stopHalfWindow: 0.08,
-          minLatFromTrack: 12.5
+          stopHalfWindow: 0.08
         },
         grandstands: [
           { idx: 42,  side: -1, length: 68, rows: 6, depth: 7.5 },
@@ -523,7 +522,7 @@
       gear: 1,
       rpm: CONFIG.idleRpm,
       shiftCooldown: 0,
-      reverseDelay: 0,
+      collisionCooldown: 0,
       gLat: 0,
       gLon: 0,
       lap: 1,
@@ -534,8 +533,6 @@
       passedHalf: false,
       pitch: 0,
       roll: 0,
-      suspY: 0,
-      suspVel: 0,
       camPos: new THREE.Vector3(),
       camLook: new THREE.Vector3(),
       camInitialized: false,
@@ -559,7 +556,7 @@
     let explosionParticles = [];
     let dnfTimeoutId = null, flashTimeoutId = null, toastTimeoutId = null;
     let trackCurve, trackSamples = [];
-    let pitLaneSamples = [], pitWallSegments = [], grandstandColliders = [], grandstandSpecs = [];
+    let pitLaneSamples = [], grandstandColliders = [], grandstandSpecs = [];
     let standCrowdBodyMesh = null, standCrowdHeadMesh = null, tracksideCrowdBodyMesh = null, tracksideCrowdHeadMesh = null;
     let crowdEntries = [];
     let audioCtx = null, engineOsc = null, engineGain = null, engineFilter = null;
@@ -657,7 +654,6 @@
       grandstandColliders = [];
       grandstandSpecs = [];
       pitLaneSamples = [];
-      pitWallSegments = [];
     }
 
     function getTrackSpawnSample() {
@@ -692,8 +688,6 @@
       const lat = pCfg.lateralOffset;
 
       pitLaneSamples = [];
-      pitWallSegments = [];
-
       const lanePositions = [];
       const laneIndices = [];
 
@@ -817,7 +811,6 @@
         });
       }
 
-      // Foule bord de piste légère
       for (let i = 10; i < n - 10; i += 14) {
         if (preset.id === 'lemans' && i < 36) continue;
         const s = trackSamples[i];
@@ -928,8 +921,7 @@
       state.spawnIndex = spawnInfo.index;
 
       if (preset.id === 'lemans') {
-        const lmInfo = getLeMansSpawnInfo();
-        console.info('[BANGER Turismo] Spawn Le Mans retenu:', lmInfo);
+        console.info('[BANGER Turismo] Spawn Le Mans retenu:', getLeMansSpawnInfo());
       }
 
       const roadPositions = [], roadUvs = [], roadIndices = [];
@@ -1130,7 +1122,6 @@
         trackGroup.add(new THREE.Mesh(wGeo, wallMat));
       });
 
-      // Portique de départ / arrivée
       const sSpawn = spawnInfo.sample;
       const gantry = new THREE.Group();
       const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.4 });
@@ -1144,7 +1135,6 @@
       gantry.rotation.y = Math.atan2(sSpawn.tangent.x, sSpawn.tangent.z);
       trackGroup.add(gantry);
 
-      // Bâtiment des stands & gradin principal
       const pitSide = Math.sign(preset.pitLane.lateralOffset || 1);
       const standMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
       const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
@@ -1300,22 +1290,23 @@
       state.dnfPending = true;
       state.dnfType = type;
       state.explosionReason = reason;
-      state.cameraShake = 1.6;
-
-      const flash = document.getElementById('explosionFlash');
-      if (flash) {
-        flash.style.opacity = '0.85';
-        if (flashTimeoutId) clearTimeout(flashTimeoutId);
-        flashTimeoutId = setTimeout(() => { flash.style.opacity = '0'; }, 190);
-      }
+      state.cameraShake = type === 'explosion' ? 1.8 : 0.9;
 
       if (type === 'explosion') {
         state.exploded = true;
+        if (carGroup) carGroup.visible = false;
+        const flash = document.getElementById('explosionFlash');
+        if (flash) {
+          flash.style.opacity = '0.85';
+          if (flashTimeoutId) clearTimeout(flashTimeoutId);
+          flashTimeoutId = setTimeout(() => { flash.style.opacity = '0'; }, 190);
+        }
         spawnExplosionParticles(state.pos.clone().add(new THREE.Vector3(0, 0.8, 0)));
       } else if (type === 'tires') {
         state.tiresBlown = true;
       } else if (type === 'fuel') {
         state.outOfFuel = true;
+        state.throttle = 0;
       }
 
       showStatusToast(title, 2200);
@@ -1339,14 +1330,14 @@
     function spawnExplosionParticles(origin) {
       const geo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
       const colors = [0xfef08a, 0xf97316, 0xef4444, 0x1e293b];
-      for (let i = 0; i < 36; i++) {
+      for (let i = 0; i < 42; i++) {
         const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length] });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.copy(origin);
         const vel = new THREE.Vector3(
-          (Math.random() - 0.5) * 28,
-          Math.random() * 20 + 4,
-          (Math.random() - 0.5) * 28
+          (Math.random() - 0.5) * 30,
+          Math.random() * 22 + 4,
+          (Math.random() - 0.5) * 30
         );
         scene.add(mesh);
         explosionParticles.push({ mesh, vel, life: 1.4 + Math.random() * 0.9 });
@@ -1394,6 +1385,7 @@
     function resetCar(keepLapCounter = false) {
       if (dnfTimeoutId) { clearTimeout(dnfTimeoutId); dnfTimeoutId = null; }
       clearExplosionParticles();
+      if (carGroup) carGroup.visible = true;
 
       const spawnInfo = getTrackSpawnSample();
       const s = spawnInfo.sample;
@@ -1409,12 +1401,11 @@
       state.handbrake = 0;
       state.gear = 1;
       state.rpm = CONFIG.idleRpm;
+      state.collisionCooldown = 0;
       state.gLat = 0;
       state.gLon = 0;
       state.pitch = 0;
       state.roll = 0;
-      state.suspY = 0;
-      state.suspVel = 0;
       state.passedHalf = false;
       state.exploded = false;
       state.tiresBlown = false;
@@ -1456,6 +1447,7 @@
       state.started = false;
       if (dnfTimeoutId) { clearTimeout(dnfTimeoutId); dnfTimeoutId = null; }
       clearExplosionParticles();
+      if (carGroup) carGroup.visible = true;
       state.dnf = false;
       state.dnfPending = false;
       state.exploded = false;
@@ -1513,7 +1505,7 @@
     }
 
     // =========================================================================
-    // 8. PHYSIQUE, STANDS OPTIONNELS & COLLISIONS
+    // 8. PHYSIQUE, STANDS OPTIONNELS & COLLISIONS SAINES
     // =========================================================================
     function findNearestTrackIndex(pos) {
       const n = trackSamples.length - 1;
@@ -1535,7 +1527,7 @@
           if (dSq < bestDistSq) { bestDistSq = dSq; bestIdx = i; }
         }
       }
-      return bestIdx;
+      return { index: bestIdx, distSq: bestDistSq };
     }
 
     function updatePitLane(dt, speedKmh) {
@@ -1544,7 +1536,7 @@
       if (!state.pit.inPit) {
         if (state.pit.cooldown <= 0 && pitLaneSamples.length > 0 && state.pit.boxWorldPos) {
           const distToBox = state.pos.distanceTo(state.pit.boxWorldPos);
-          if (distToBox < 14.0 && speedKmh < 125) {
+          if (distToBox < 10.5 && speedKmh < 105) {
             state.pit.inPit = true;
             state.pit.progress = 0.42;
             state.pit.stopTimer = 0;
@@ -1604,6 +1596,8 @@
         return;
       }
 
+      if (state.collisionCooldown > 0) state.collisionCooldown = Math.max(0, state.collisionCooldown - dt);
+
       const forward = new THREE.Vector3(Math.sin(state.yaw), 0, Math.cos(state.yaw));
       const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
 
@@ -1615,7 +1609,7 @@
       updatePitLane(dt, speedKmh);
 
       if (!state.pit.inPit) {
-        const gas = Math.max(inputs.gas, 0);
+        const gas = state.outOfFuel ? 0 : Math.max(inputs.gas, 0);
         const brake = Math.max(inputs.brake, 0);
         const steerInput = (inputs.right ? 1 : 0) - (inputs.left ? 1 : 0);
         const hb = inputs.handbrake ? 1 : 0;
@@ -1625,11 +1619,28 @@
         state.brake = THREE.MathUtils.lerp(state.brake, brake, Math.min(1, dt * 16));
         state.handbrake = hb;
 
-        const tireGripFactor = 0.45 + 0.55 * (state.wear.tires / 100);
+        const nearest = findNearestTrackIndex(state.pos);
+        const sample = trackSamples[nearest.index];
+        const latDist = Math.abs(
+          (state.pos.x - sample.p.x) * sample.right.x +
+          (state.pos.z - sample.p.z) * sample.right.z
+        );
+        const isOffTrack = latDist > CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth * 0.5;
+        const hitBoundary = latDist > CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth;
+
+        const tireGripFactor = (isOffTrack ? 0.68 : 1.0) * (0.45 + 0.55 * (state.wear.tires / 100));
         const slipFactor = Math.min(1, Math.abs(vLateral) / 9);
         state.wear.tires = Math.max(0, state.wear.tires - dt * CONFIG.wear.tireDrainPerSec * (1 + slipFactor * CONFIG.wear.tireSlipMultiplier));
         state.wear.fuel = Math.max(0, state.wear.fuel - dt * CONFIG.wear.fuelDrainPerSec * (0.35 + state.throttle * 0.9));
 
+        if (isOffTrack) {
+          state.wear.health = Math.max(0, state.wear.health - dt * CONFIG.wear.offTrackDamagePerSec);
+        }
+
+        if (state.wear.health <= 0) {
+          triggerDNF('explosion', 'VOITURE DÉTRUITE', 'Intégrité mécanique tombée à 0 %.');
+          return;
+        }
         if (state.wear.fuel <= 0) {
           triggerDNF('fuel', 'PANNE SÈCHE', 'Réservoir vide — abandon sur la piste.');
           return;
@@ -1652,17 +1663,19 @@
 
         const engineForce = state.throttle * 11200 * (0.65 + 0.35 * (state.wear.health / 100));
         const dragForce = CONFIG.dragCoeff * vForward * Math.abs(vForward);
+        const offTrackDrag = isOffTrack ? 2600 * Math.sign(vForward || 1) : 0;
         const brakeForce = state.brake * 16500 * Math.sign(vForward || 1);
         const hbDecel = state.handbrake * 12000 * Math.sign(vForward || 1);
 
         const prevVForward = vForward;
         const prevVLateral = vLateral;
 
-        vForward += ((engineForce - dragForce - brakeForce - hbDecel) / CONFIG.mass) * dt;
-        if (state.brake > 0.5 && Math.abs(prevVForward) < 1.2) {
+        vForward += ((engineForce - dragForce - offTrackDrag - brakeForce - hbDecel) / CONFIG.mass) * dt;
+        if (state.brake > 0.5 && Math.abs(prevVForward) < 1.2 && !state.outOfFuel) {
           vForward -= state.brake * 9.5 * dt;
         }
-        vForward = THREE.MathUtils.clamp(vForward, -18, 92);
+        const maxSpeedMs = isOffTrack ? (CONFIG.offTrackMaxSpeedKmh / 3.6) : 92;
+        vForward = THREE.MathUtils.clamp(vForward, -18, maxSpeedMs);
 
         const turnAuthority = Math.min(1, Math.abs(vForward) / 4.5) * (state.handbrake ? 1.35 : 1.0);
         const yawTarget = state.steer * 2.35 * turnAuthority * (vForward >= -0.2 ? 1 : -1);
@@ -1680,6 +1693,24 @@
         state.vel.copy(newForward).multiplyScalar(vForward).addScaledVector(newRight, vLateral);
         state.pos.addScaledVector(state.vel, dt);
 
+        // Butée / rebond sur limites de piste (empêche de traverser les barrières)
+        if (hitBoundary) {
+          const sign = Math.sign(
+            (state.pos.x - sample.p.x) * sample.right.x +
+            (state.pos.z - sample.p.z) * sample.right.z
+          ) || 1;
+          const clampedLat = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth - 0.5;
+          state.pos.x = sample.p.x + sample.right.x * sign * clampedLat;
+          state.pos.z = sample.p.z + sample.right.z * sign * clampedLat;
+          state.vel.multiplyScalar(0.55);
+          if (state.collisionCooldown <= 0 && speedKmh > 65) {
+            state.wear.health = Math.max(0, state.wear.health - CONFIG.wear.damagePerCollision * 0.65);
+            state.collisionCooldown = 0.7;
+            state.cameraShake = 0.55;
+            showStatusToast('Contact rail de sécurité', 1400);
+          }
+        }
+
         // Collisions gradins
         for (const col of grandstandColliders) {
           const dx = state.pos.x - col.center.x;
@@ -1690,10 +1721,13 @@
           if (Math.abs(lx) < col.halfX + 1.1 && Math.abs(lz) < col.halfZ + 1.1) {
             const pushX = lx >= 0 ? 1 : -1;
             const worldPush = new THREE.Vector3(pushX * Math.cos(col.yaw), 0, -pushX * Math.sin(col.yaw));
-            state.pos.addScaledVector(worldPush, 2.2);
+            state.pos.addScaledVector(worldPush, 2.4);
             state.vel.multiplyScalar(-0.35);
-            state.wear.health = Math.max(0, state.wear.health - CONFIG.wear.damagePerCollision);
-            state.cameraShake = 0.7;
+            if (state.collisionCooldown <= 0) {
+              state.wear.health = Math.max(0, state.wear.health - CONFIG.wear.damagePerCollision);
+              state.collisionCooldown = 0.6;
+            }
+            state.cameraShake = 0.75;
             showStatusToast('Impact gradin — Dégâts mécaniques', 1600);
           }
         }
@@ -1702,27 +1736,27 @@
           triggerDNF('explosion', 'VOITURE DÉTRUITE', 'Intégrité mécanique tombée à 0 %.');
           return;
         }
-      }
 
-      // Mise à jour index piste & tours
-      const n = trackSamples.length - 1;
-      const newIdx = findNearestTrackIndex(state.pos);
-      const sample = trackSamples[newIdx];
-      state.pos.y = THREE.MathUtils.lerp(state.pos.y, sample.p.y + 0.14, Math.min(1, dt * 14));
+        // Mise à jour index piste & tours
+        const n = trackSamples.length - 1;
+        const newIdx = nearest.index;
+        const sNow = trackSamples[newIdx];
+        state.pos.y = THREE.MathUtils.lerp(state.pos.y, sNow.p.y + 0.14, Math.min(1, dt * 14));
 
-      if (newIdx > n * 0.45 && newIdx < n * 0.65) state.passedHalf = true;
-      if (state.passedHalf && state.trackIndex > n * 0.85 && newIdx < n * 0.15) {
-        const now = performance.now();
-        const lapMs = now - state.lapStartTime;
-        if (lapMs > 8000) {
-          if (state.bestLap === null || lapMs < state.bestLap) state.bestLap = lapMs;
-          state.lap += 1;
-          state.lapStartTime = now;
-          showStatusToast(`Tour ${state.lap - 1} validé — ${formatLapTime(lapMs)}`, 2400);
+        if (newIdx > n * 0.45 && newIdx < n * 0.65) state.passedHalf = true;
+        if (state.passedHalf && state.trackIndex > n * 0.85 && newIdx < n * 0.15) {
+          const now = performance.now();
+          const lapMs = now - state.lapStartTime;
+          if (lapMs > 8000) {
+            if (state.bestLap === null || lapMs < state.bestLap) state.bestLap = lapMs;
+            state.lap += 1;
+            state.lapStartTime = now;
+            showStatusToast(`Tour ${state.lap - 1} validé — ${formatLapTime(lapMs)}`, 2400);
+          }
+          state.passedHalf = false;
         }
-        state.passedHalf = false;
+        state.trackIndex = newIdx;
       }
-      state.trackIndex = newIdx;
 
       updateExplosionParticles(dt);
       syncCarTransform();
@@ -1749,7 +1783,6 @@
     function updateCamera(dt) {
       if (!camera) return;
       const forward = new THREE.Vector3(Math.sin(state.yaw), 0, Math.cos(state.yaw));
-      const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
 
       let targetPos, targetLook;
       if (state.camMode === 1) {
