@@ -1399,7 +1399,7 @@
     function triggerExplosion(reason) {
       if (state.exploded) return;
       state.exploded = true;
-      state.explosionReason = reason || 'Usure critique atteinte (0 %).';
+      state.explosionReason = reason || 'Intégrité mécanique tombée à 0 %.';
       state.vel.set(0, 0, 0);
       state.yawRate = 0;
       state.throttle = 0;
@@ -1775,15 +1775,9 @@
       const fuelFactor = 0.35 + 0.65 * state.throttle;
       state.wear.fuel = Math.max(0, state.wear.fuel - dt * CONFIG.wear.fuelDrainPerSec * fuelFactor * wearScale);
 
-      // Explosion immédiate si un indicateur atteint 0 %
-      if (state.wear.tires <= 0) {
-        triggerExplosion('Éclatement des pneus (0 %).');
-        return;
-      }
-      if (state.wear.fuel <= 0) {
-        triggerExplosion('Panne sèche critique (carburant à 0 %).');
-        return;
-      }
+      // Explosion UNIQUEMENT si l'état / intégrité de la voiture (health) atteint 0 %.
+      // Pneus (tires) à 0 % -> perte d'adhérence / glisse uniquement (pas d'explosion).
+      // Carburant (fuel) à 0 % -> perte de puissance / vitesse réduite / panne sèche uniquement (pas d'explosion).
       if (state.wear.health <= 0) {
         triggerExplosion('Intégrité mécanique tombée à 0 %.');
         return;
@@ -2163,7 +2157,17 @@
       healthBar.className = `h-full transition-all duration-150 ${hPct <= crit ? 'bg-rose-500' : 'bg-emerald-400'}`;
 
       const alertEl = document.getElementById('hudWearAlert');
-      if (tPct <= crit || fPct <= crit || hPct <= crit) {
+      if (state.wear.tires <= 0 && state.wear.fuel <= 0) {
+        alertEl.textContent = 'PNEUS 0 % (GLISSE) • PANNE SÈCHE (VITESSE RÉDUITE)';
+        alertEl.classList.remove('hidden');
+      } else if (state.wear.tires <= 0) {
+        alertEl.textContent = 'PNEUS USÉS (0 %) — ADHÉRENCE RÉDUITE';
+        alertEl.classList.remove('hidden');
+      } else if (state.wear.fuel <= 0) {
+        alertEl.textContent = 'PANNE SÈCHE (0 %) — PUISSANCE RÉDUITE';
+        alertEl.classList.remove('hidden');
+      } else if (tPct <= crit || fPct <= crit || hPct <= crit) {
+        alertEl.textContent = 'USURE CRITIQUE — STAND OPTIONNEL';
         alertEl.classList.remove('hidden');
       } else {
         alertEl.classList.add('hidden');
