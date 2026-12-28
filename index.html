@@ -410,7 +410,7 @@
         id: 'spa',
         name: 'Circuit Principal',
         meta: 'CIRCUIT PRINCIPAL • 7,004 KM',
-        desc: 'Circuit Principal — Prêt pour le tour chronométré ? Stands optionnels avec usure progressive.',
+        desc: 'Circuit Principal — Prêt pour le tour chronométré ? Stands optionnels avec usure progressive. Choisis le circuit et la météo ou lance directement la session.',
         segments: 560,
         curveTension: 0.45,
         spawnIndex: 0,
@@ -523,6 +523,7 @@
       rpm: CONFIG.idleRpm,
       shiftCooldown: 0,
       collisionCooldown: 0,
+      wallGraceTimer: 0,
       gLat: 0,
       gLon: 0,
       lap: 1,
@@ -1402,6 +1403,7 @@
       state.gear = 1;
       state.rpm = CONFIG.idleRpm;
       state.collisionCooldown = 0;
+      state.wallGraceTimer = 0;
       state.gLat = 0;
       state.gLon = 0;
       state.pitch = 0;
@@ -1597,6 +1599,7 @@
       }
 
       if (state.collisionCooldown > 0) state.collisionCooldown = Math.max(0, state.collisionCooldown - dt);
+      if (state.wallGraceTimer > 0) state.wallGraceTimer = Math.max(0, state.wallGraceTimer - dt);
 
       const forward = new THREE.Vector3(Math.sin(state.yaw), 0, Math.cos(state.yaw));
       const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
@@ -1611,7 +1614,9 @@
       if (!state.pit.inPit) {
         const gas = state.outOfFuel ? 0 : Math.max(inputs.gas, 0);
         const brake = Math.max(inputs.brake, 0);
-        const steerInput = (inputs.right ? 1 : 0) - (inputs.left ? 1 : 0);
+        // Convention Three.js Y-up : forward=(sin(yaw), cos(yaw)), d(forward)/d(yaw)=(cos(yaw), -sin(yaw))=right.
+        // Donc un yawRate négatif tourne vers -right (gauche) et positif vers +right (droite).
+        const steerInput = (inputs.left ? 1 : 0) - (inputs.right ? 1 : 0);
         const hb = inputs.handbrake ? 1 : 0;
 
         state.steer = THREE.MathUtils.lerp(state.steer, steerInput * CONFIG.maxSteerAngle, Math.min(1, dt * 12));
@@ -1621,12 +1626,13 @@
 
         const nearest = findNearestTrackIndex(state.pos);
         const sample = trackSamples[nearest.index];
-        const latDist = Math.abs(
+        const signedLatDist =
           (state.pos.x - sample.p.x) * sample.right.x +
-          (state.pos.z - sample.p.z) * sample.right.z
-        );
+          (state.pos.z - sample.p.z) * sample.right.z;
+        const latDist = Math.abs(signedLatDist);
+        const wallLimit = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth;
         const isOffTrack = latDist > CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth * 0.5;
-        const hitBoundary = latDist > CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth;
+        const hitBoundary = latDist > wallLimit;
 
         const tireGripFactor = (isOffTrack ? 0.68 : 1.0) * (0.45 + 0.55 * (state.wear.tires / 100));
         const slipFactor = Math.min(1, Math.abs(vLateral) / 9);
@@ -1693,36 +1699,83 @@
         state.vel.copy(newForward).multiplyScalar(vForward).addScaledVector(newRight, vLateral);
         state.pos.addScaledVector(state.vel, dt);
 
-        // Butée / rebond sur limites de piste (empêche de traverser les barrières)
-        if (hitBoundary) {
-          const sign = Math.sign(
-            (state.pos.x - sample.p.x) * sample.right.x +
-            (state.pos.z - sample.p.z) * sample.right.z
-          ) || 1;
-          const clampedLat = CONFIG.roadHalfWidth + CONFIG.curbWidth + CONFIG.runoffWidth - 0.5;
-          state.pos.x = sample.p.x + sample.right.x * sign * clampedLat;
-          state.pos.z = sample.p.z + sample.right.z * sign * clampedLat;
-          state.vel.multiplyScalar(0.55);
-          if (state.collisionCooldown <= 0 && speedKmh > 65) {
+        // Résolution de collision saine contre les rails/barrières :
+        // dépénétration + projection normale + conservation tangentielle + léger rebond
+        const postSignedLat =
+          (state.pos.x - sample.p.x) * sample.right.x +
+          (state.pos.z - sample.p.z) * sample.right.z;
+        const postAbsLat = Math.abs(postSignedLat);
+        if (hitBoundary || postAbsLat > wallLimit) {
+          const sideSign = postSignedLat >= 0 ? 1 : -1;
+          const normalX = -sample.right.x * sideSign;
+          const normalZ = -sample.right.z * sideSign;
+          const tangentX = sample.tangent.x;
+          const tangentZ = sample.tangent.z;
+
+          // Dépénétration propre avec marge intérieure
+          const safeLat = wallLimit - 1.15;
+          state.pos.x = sample.p.x + sample.right.x * sideSign * safeLat;
+          state.pos.z = sample.p.z + sample.right.z * sideSign * safeLat;
+
+          const vNormal = state.vel.x * normalX + state.vel.z * normalZ;
+          const vTangent = state.vel.x * tangentX + state.vel.z * tangentZ;
+
+          if (vNormal < 0) {
+            const restitution = Math.abs(vNormal) > 8 ? 0.28 : 0.14;
+            const newVNormal = -vNormal * restitution;
+            const tangentRetention = 0.88;
+            state.vel.x = tangentX * vTangent * tangentRetention + normalX * Math.max(newVNormal, 1.4);
+            state.vel.z = tangentZ * vTangent * tangentRetention + normalZ * Math.max(newVNormal, 1.4);
+          }
+
+          // Orientation douce vers l'intérieur de la piste si le nez est très braqué contre le rail
+          const forwardDotNormal = newForward.x * normalX + newForward.z * normalZ;
+          if (forwardDotNormal < -0.25) {
+            const targetYaw = Math.atan2(tangentX, tangentZ);
+            const diff = Math.atan2(Math.sin(targetYaw - state.yaw), Math.cos(targetYaw - state.yaw));
+            state.yaw += diff * 0.22;
+            state.yawRate *= 0.4;
+          }
+
+          if (state.collisionCooldown <= 0 && state.wallGraceTimer <= 0 && speedKmh > 65) {
             state.wear.health = Math.max(0, state.wear.health - CONFIG.wear.damagePerCollision * 0.65);
             state.collisionCooldown = 0.7;
+            state.wallGraceTimer = 0.45;
             state.cameraShake = 0.55;
             showStatusToast('Contact rail de sécurité', 1400);
           }
         }
 
-        // Collisions gradins
+        // Collisions gradins (dépénétration + glissement tangentiel, sans ré-aspiration)
         for (const col of grandstandColliders) {
           const dx = state.pos.x - col.center.x;
           const dz = state.pos.z - col.center.z;
           const cos = Math.cos(-col.yaw), sin = Math.sin(-col.yaw);
           const lx = dx * cos - dz * sin;
           const lz = dx * sin + dz * cos;
-          if (Math.abs(lx) < col.halfX + 1.1 && Math.abs(lz) < col.halfZ + 1.1) {
-            const pushX = lx >= 0 ? 1 : -1;
-            const worldPush = new THREE.Vector3(pushX * Math.cos(col.yaw), 0, -pushX * Math.sin(col.yaw));
-            state.pos.addScaledVector(worldPush, 2.4);
-            state.vel.multiplyScalar(-0.35);
+          const padX = col.halfX + 1.4;
+          const padZ = col.halfZ + 1.4;
+          if (Math.abs(lx) < padX && Math.abs(lz) < padZ) {
+            const overlapX = padX - Math.abs(lx);
+            const overlapZ = padZ - Math.abs(lz);
+            let localNx = 0, localNz = 0, pen = 0;
+            if (overlapX < overlapZ) {
+              localNx = lx >= 0 ? 1 : -1;
+              pen = overlapX + 0.8;
+            } else {
+              localNz = lz >= 0 ? 1 : -1;
+              pen = overlapZ + 0.8;
+            }
+            const worldN = new THREE.Vector3(localNx, 0, localNz).applyAxisAngle(new THREE.Vector3(0, 1, 0), col.yaw).normalize();
+            const worldT = new THREE.Vector3(-worldN.z, 0, worldN.x);
+
+            state.pos.addScaledVector(worldN, pen);
+            const vn = state.vel.dot(worldN);
+            const vt = state.vel.dot(worldT);
+            if (vn < 0) {
+              const rebound = Math.max(-vn * 0.25, 2.2);
+              state.vel.copy(worldT).multiplyScalar(vt * 0.82).addScaledVector(worldN, rebound);
+            }
             if (state.collisionCooldown <= 0) {
               state.wear.health = Math.max(0, state.wear.health - CONFIG.wear.damagePerCollision);
               state.collisionCooldown = 0.6;
